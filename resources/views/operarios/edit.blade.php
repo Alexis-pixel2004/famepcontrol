@@ -40,6 +40,7 @@
                 </div>
                 <div class="flex items-end">
                     <label for="activo" class="inline-flex items-center gap-2 text-sm text-gray-700 pb-2">
+                        <input type="hidden" name="activo" value="0">
                         <input type="checkbox" id="activo" name="activo" value="1" {{ old('activo', $operario->activo) ? 'checked' : '' }} class="rounded border-gray-300 focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:outline-none">
                         Activo
                     </label>

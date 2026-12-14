@@ -47,12 +47,18 @@ class OperarioController extends Controller
                 ->with('error', 'Solo el Jefe de Producción puede gestionar operarios.');
         }
 
+        // El formulario envía siempre activo (hidden 0 + checkbox 1). Si una
+        // petición externa omite el campo, el alta sigue siendo activa.
+        $activo = $request->has('activo') ? $request->boolean('activo') : true;
+
         $validated = $request->validate([
             'clave_empleado' => 'required|string|max:20|unique:operarios,clave_empleado',
             'nombre'         => 'required|string|max:100',
             'apellido'       => 'required|string|max:100',
             'activo'         => 'nullable|boolean',
-            'fases'          => 'required|array|min:1',
+            // Un operario inactivo puede darse de alta sin fases; al reactivarlo
+            // sí se le exigirá al menos una.
+            'fases'          => $activo ? ['required', 'array', 'min:1'] : ['nullable', 'array'],
             'fases.*'        => 'integer|exists:cat_fases,id',
         ], [
             'clave_empleado.unique' => 'La clave de empleado ya existe.',
@@ -60,15 +66,15 @@ class OperarioController extends Controller
             'fases.min'             => 'Debe habilitar al menos una fase para el operario.',
         ]);
 
-        DB::transaction(function () use ($validated) {
+        DB::transaction(function () use ($validated, $activo) {
             $operario = Operario::create([
                 'clave_empleado' => $validated['clave_empleado'],
                 'nombre'         => $validated['nombre'],
                 'apellido'       => $validated['apellido'],
-                'activo'         => (bool) ($validated['activo'] ?? true),
+                'activo'         => $activo,
             ]);
 
-            $operario->fasesHabilitadas()->sync($validated['fases']);
+            $operario->fasesHabilitadas()->sync($validated['fases'] ?? []);
         });
 
         return redirect()->route('operarios.index')->with('success', 'Operario registrado correctamente.');
@@ -98,12 +104,17 @@ class OperarioController extends Controller
 
         $operario = Operario::findOrFail($id);
 
+        // Con el hidden del formulario, activo siempre llega: 0 si se desmarcó
+        // el checkbox, 1 si quedó marcado.
+        $activo = $request->boolean('activo');
+
         $validated = $request->validate([
             'clave_empleado' => ['required', 'string', 'max:20', Rule::unique('operarios', 'clave_empleado')->ignore($operario->id)],
             'nombre'         => 'required|string|max:100',
             'apellido'       => 'required|string|max:100',
             'activo'         => 'nullable|boolean',
-            'fases'          => 'required|array|min:1',
+            // Desactivar no exige fases; reactivar sí vuelve a exigirlas.
+            'fases'          => $activo ? ['required', 'array', 'min:1'] : ['nullable', 'array'],
             'fases.*'        => 'integer|exists:cat_fases,id',
         ], [
             'clave_empleado.unique' => 'La clave de empleado ya existe.',
@@ -111,7 +122,7 @@ class OperarioController extends Controller
             'fases.min'             => 'Debe habilitar al menos una fase para el operario.',
         ]);
 
-        $error = DB::transaction(function () use ($operario, $validated) {
+        $error = DB::transaction(function () use ($operario, $validated, $activo) {
             // Serializa con las asignaciones de fase que bloquean al operario.
             $operario = Operario::whereKey($operario->id)->lockForUpdate()->firstOrFail();
 
@@ -119,8 +130,6 @@ class OperarioController extends Controller
                 ->whereHas('estatusFase', fn ($q) => $q->whereIn('nombre', Operario::ESTADOS_QUE_OCUPAN))
                 ->with(['fase', 'pieza.obra', 'estatusFase'])
                 ->get();
-
-            $activo = (bool) ($validated['activo'] ?? true);
 
             // A9: no desactivar a un operario que todavía tiene una tarea abierta.
             if (! $activo && $activas->isNotEmpty()) {
@@ -130,7 +139,7 @@ class OperarioController extends Controller
             }
 
             // A8: no quitar una habilitación que el operario está usando ahora.
-            $fases = array_map('intval', $validated['fases']);
+            $fases = array_map('intval', $validated['fases'] ?? []);
             $removidas = $activas->filter(
                 fn ($fase) => ! in_array((int) $fase->fase_id, $fases, true)
             );
@@ -148,7 +157,7 @@ class OperarioController extends Controller
                 'activo'         => $activo,
             ]);
 
-            $operario->fasesHabilitadas()->sync($validated['fases']);
+            $operario->fasesHabilitadas()->sync($validated['fases'] ?? []);
 
             return null;
         });

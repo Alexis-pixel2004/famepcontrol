@@ -126,6 +126,34 @@ $validator = \Illuminate\Support\Facades\Validator::make(
 );
 check($validator->fails(), 'sin fases la validacion falla');
 
+echo "== Alta inactiva sin fases ==\n";
+limpiarSesion();
+$crearInactivo = (new OperarioController)->store(xpost([
+    'clave_empleado' => 'TEST-OP-INACTIVO',
+    'nombre'         => 'Alta',
+    'apellido'       => 'Inactiva',
+    'activo'         => 0,
+]));
+check(str_contains(successDe($crearInactivo), 'registrado'), 'store permite alta inactiva sin fases');
+$inactivoAlta = Operario::where('clave_empleado', 'TEST-OP-INACTIVO')->firstOrFail();
+check(! (bool) $inactivoAlta->activo, 'el alta inactiva queda inactiva');
+check($inactivoAlta->fasesHabilitadas()->count() === 0, 'el alta inactiva queda sin fases');
+
+echo "== Reactivar exige al menos una fase ==\n";
+limpiarSesion();
+$reactivarSinFase = false;
+try {
+    (new OperarioController)->update(xpost([
+        'clave_empleado' => $inactivoAlta->clave_empleado,
+        'nombre'         => $inactivoAlta->nombre,
+        'apellido'       => $inactivoAlta->apellido,
+        'activo'         => 1,
+    ]), $inactivoAlta->id);
+} catch (\Illuminate\Validation\ValidationException $e) {
+    $reactivarSinFase = array_key_exists('fases', $e->errors());
+}
+check($reactivarSinFase, 'reactivar sin fases sigue rechazado');
+
 echo "== CRUD: editar cambia las fases ==\n";
 $editar = (new OperarioController)->update(xpost([
     'clave_empleado' => 'TEST-OP-002',
@@ -258,6 +286,34 @@ check(str_contains(errorDe($desactivar), 'No se puede desactivar'), 'se bloquea 
 $monofase->refresh();
 check((bool) $monofase->activo, 'el operario sigue activo');
 
+echo "== Desactivar operario sin tarea activa ==\n";
+$sinTarea = operarioDePrueba('DES', [$fasePintura]);
+limpiarSesion();
+$desactivarOk = (new OperarioController)->update(xpost([
+    'clave_empleado' => $sinTarea->clave_empleado,
+    'nombre'         => $sinTarea->nombre,
+    'apellido'       => $sinTarea->apellido,
+    'activo'         => 0,
+    'fases'          => [$fasePintura],
+]), $sinTarea->id);
+check(str_contains(successDe($desactivarOk), 'actualizado'), 'desactivar sin tarea activa guarda');
+$sinTarea->refresh();
+check(! (bool) $sinTarea->activo, 'el operario sin tarea activa queda inactivo');
+check($sinTarea->puedeHacerFase($fasePintura), 'conserva su fase habilitada al desactivarlo');
+
+echo "== Desactivar operario sin fases ==\n";
+$sinFases = operarioDePrueba('SINF');
+limpiarSesion();
+$desactivarSinFases = (new OperarioController)->update(xpost([
+    'clave_empleado' => $sinFases->clave_empleado,
+    'nombre'         => $sinFases->nombre,
+    'apellido'       => $sinFases->apellido,
+    'activo'         => 0,
+]), $sinFases->id);
+check(str_contains(successDe($desactivarSinFases), 'actualizado'), 'desactivar sin fases guarda');
+$sinFases->refresh();
+check(! (bool) $sinFases->activo, 'el operario sin fases queda inactivo');
+
 echo "== A8: no quitar la habilitacion de una fase activa ==\n";
 $quitarFase = (new OperarioController)->update(xpost([
     'clave_empleado' => $monofase->clave_empleado,
@@ -291,7 +347,7 @@ check($createCalidad instanceof \Illuminate\Http\RedirectResponse, 'Calidad no a
 echo "== Vista de indice (Produccion) ==\n";
 Auth::loginUsingId($produccion->id);
 // Sin fases habilitadas aparece el botón de eliminación: así se comprueba el modal.
-operarioDePrueba('CONF');
+$opConf = operarioDePrueba('CONF');
 $index = (new OperarioController)->index();
 check($index instanceof \Illuminate\View\View, 'index devuelve la vista');
 $html = $index->render();
@@ -307,11 +363,16 @@ $create = (new OperarioController)->create();
 $htmlCreate = $create->render();
 check(str_contains($htmlCreate, 'name="fases[]"'), 'el formulario tiene checkboxes de fases');
 check(substr_count($htmlCreate, 'name="fases[]"') >= 3, 'hay un checkbox por cada fase del catalogo');
+check(str_contains($htmlCreate, '<input type="hidden" name="activo" value="0">'), 'operarios.create: hidden activo=0 antes del checkbox');
 
 echo "== Formulario edit con fases marcadas ==\n";
 $edit = (new OperarioController)->edit($multifase->id);
 $htmlEdit = $edit->render();
 check(str_contains($htmlEdit, 'name="fases[]"'), 'el edit tiene checkboxes de fases');
 check(str_contains($htmlEdit, 'checked'), 'el edit marca las fases ya habilitadas');
+check(str_contains($htmlEdit, '<input type="hidden" name="activo" value="0">'), 'operarios.edit: hidden activo=0 antes del checkbox');
+
+$htmlEditConf = (new OperarioController)->edit($opConf->id)->render();
+check(str_contains($htmlEditConf, '<input type="hidden" name="activo" value="0">'), 'operarios.edit con operario sin fases tambien trae el hidden');
 
 echo "\nResultado: {$GLOBALS['ok']} OK, {$GLOBALS['fail']} FAIL\n";
